@@ -64,6 +64,13 @@ interface IoTSensors {
   lastSync: string;
 }
 
+interface Detection {
+  id: string;
+  label: string;
+  confidence: number;
+  box: [number, number, number, number]; // [x, y, w, h] in % or pixels
+}
+
 interface Telemetry {
   lat: number;
   lng: number;
@@ -72,8 +79,22 @@ interface Telemetry {
   speed: number;
   heading: number;
   status: string;
+  missionProgress: number;
+  missionStatus: string;
   weather: Weather;
   iotSensors: IoTSensors;
+  detections?: Detection[];
+  gps: {
+    satellites: number;
+    hdop: number;
+    status: string;
+  };
+  calibration: {
+    imu: string;
+    compass: string;
+    gimbal: string;
+    progress: number;
+  };
 }
 
 // --- Components ---
@@ -194,15 +215,37 @@ const Overview = ({ telemetry }: { telemetry: Telemetry }) => {
 };
 
 const MissionPlanner = ({ telemetry, onCommand }: { telemetry: Telemetry, onCommand: (type: string) => void }) => {
+  const [isReplaying, setIsReplaying] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState(1);
+  const [historyMarkers, setHistoryMarkers] = useState<any[]>([]);
+
+  // Simulation: toggle replay mode
+  const toggleReplay = () => {
+    setIsReplaying(!isReplaying);
+    if (!isReplaying) {
+      // Mock historical data
+      setHistoryMarkers([
+        [1.3521, 103.8198],
+        [1.3531, 103.8208],
+        [1.3541, 103.8218],
+        [1.3551, 103.8228]
+      ]);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4 h-full">
       <div className="flex justify-between items-center bg-black/40 p-4 rounded-lg border border-white/5">
         <div className="flex items-center space-x-6">
           <div>
-            <h1 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Docking Status</h1>
+            <h1 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
+              {isReplaying ? "REPLAY MODE" : "Docking Status"}
+            </h1>
             <div className="flex items-center space-x-2">
-              <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></div>
-              <span className="text-emerald-400 font-mono text-xs uppercase">{telemetry.status}</span>
+              <div className={cn("w-1.5 h-1.5 rounded-full animate-pulse", isReplaying ? "bg-orange-500" : "bg-emerald-400")}></div>
+              <span className={cn("font-mono text-xs uppercase tracking-tighter italic font-bold", isReplaying ? "text-orange-400" : "text-emerald-400")}>
+                {isReplaying ? `MISSION HISTORY [${replaySpeed}X]` : telemetry.status}
+              </span>
             </div>
           </div>
           <div className="h-8 w-px bg-white/10"></div>
@@ -217,44 +260,129 @@ const MissionPlanner = ({ telemetry, onCommand }: { telemetry: Telemetry, onComm
           </div>
         </div>
         <div className="flex gap-2">
-          {telemetry.status === 'IDLE' ? (
-            <button 
-              onClick={() => onCommand('TAKEOFF')}
-              className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs font-bold uppercase tracking-widest transition-all"
-            >
-              Resume Mission
-            </button>
-          ) : (
-            <button 
-              onClick={() => onCommand('LAND')}
-              className="px-6 py-2 bg-red-600 hover:bg-red-700 text-white rounded-full text-xs font-bold uppercase tracking-widest transition-all shadow-[0_0_15px_rgba(220,38,38,0.3)]"
-            >
-              Emergency Land
-            </button>
+          {!isReplaying && (
+            <>
+              {telemetry.status === 'IDLE' || telemetry.status === 'CHARGING' ? (
+                <button 
+                  onClick={() => onCommand('TAKEOFF')}
+                  className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs font-bold uppercase tracking-widest transition-all"
+                >
+                  Resume Mission
+                </button>
+              ) : (
+                <button 
+                  onClick={() => onCommand('LAND')}
+                  className="px-6 py-2 bg-red-600 hover:bg-red-700 text-white rounded-full text-xs font-bold uppercase tracking-widest transition-all shadow-[0_0_15px_rgba(220,38,38,0.3)]"
+                >
+                  Emergency Land
+                </button>
+              )}
+            </>
           )}
           <button 
-            onClick={() => onCommand('DOCK')}
-            className="px-6 py-2 bg-slate-800 hover:bg-slate-700 border border-white/10 text-white rounded-full text-xs font-bold uppercase tracking-widest transition-all"
+            onClick={toggleReplay}
+            className={cn(
+              "px-6 py-2 rounded-full text-xs font-bold uppercase tracking-widest transition-all border",
+              isReplaying ? "bg-orange-500/20 border-orange-500 text-orange-400" : "bg-slate-800 hover:bg-slate-700 border-white/10 text-white"
+            )}
           >
-            Return Home
+            {isReplaying ? "Exit Replay" : "Replay Past Mission"}
           </button>
         </div>
       </div>
 
-      <div className="flex-1 rounded-lg overflow-hidden border border-cyan-900/30 relative z-0 shadow-2xl">
-        <MapContainer center={[telemetry.lat, telemetry.lng]} zoom={15} style={{ height: '100%', width: '100%' }}>
-          <TileLayer
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          />
-          <Marker position={[telemetry.lat, telemetry.lng]} />
-        </MapContainer>
+      <div className="grid grid-cols-4 gap-4 h-full">
+        <div className="col-span-3 rounded-lg overflow-hidden border border-cyan-900/30 relative z-0 shadow-2xl">
+            {!isReplaying && (
+                <div className="absolute top-4 left-4 z-10 bg-black/60 backdrop-blur-md p-3 rounded border border-white/10 w-64">
+                    <div className="flex justify-between items-center mb-2">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Active Mission Progress</span>
+                        <span className="text-[10px] font-mono text-cyan-400">{telemetry.missionProgress.toFixed(0)}%</span>
+                    </div>
+                    <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mb-3">
+                        <motion.div 
+                            animate={{ width: `${telemetry.missionProgress}%` }}
+                            className="bg-cyan-500 h-full shadow-[0_0_8px_cyan]"
+                        />
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <Activity size={12} className="text-cyan-400" />
+                        <span className="text-[11px] font-bold text-slate-200 uppercase tracking-tighter truncate">
+                            {telemetry.missionStatus.replace(/_/g, ' ')}
+                        </span>
+                    </div>
+                </div>
+            )}
+
+            {isReplaying && (
+                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 bg-black/80 backdrop-blur-md p-3 rounded-full border border-orange-500/30 flex items-center gap-4">
+                    <button className="text-white hover:text-orange-400 p-1"><Play size={16} /></button>
+                    <div className="w-64 h-1 bg-slate-800 rounded-full overflow-hidden">
+                        <div className="w-1/3 h-full bg-orange-500 shadow-[0_0_8px_orange]"></div>
+                    </div>
+                    <div className="flex gap-1">
+                        {[1, 2, 4].map(s => (
+                            <button 
+                                key={s} 
+                                onClick={() => setReplaySpeed(s)}
+                                className={cn("text-[10px] font-bold px-2 py-0.5 rounded", replaySpeed === s ? "bg-orange-500 text-black" : "bg-white/5 text-slate-400")}
+                            >
+                                {s}X
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            <MapContainer center={[telemetry.lat, telemetry.lng]} zoom={15} style={{ height: '100%', width: '100%' }}>
+            <TileLayer
+                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+            />
+            {isReplaying ? (
+                <>
+                    <Polyline positions={historyMarkers} color="#f97316" weight={3} dashArray="10, 10" />
+                    <Marker position={historyMarkers[1]} />
+                </>
+            ) : (
+                <Marker position={[telemetry.lat, telemetry.lng]} />
+            )}
+            </MapContainer>
+        </div>
+
+        <div className="bg-black/20 border border-white/5 rounded-lg p-4 font-mono text-[10px] flex flex-col">
+            <h3 className="text-slate-500 font-bold uppercase tracking-widest mb-4 pb-2 border-b border-white/5">Event Log</h3>
+            <div className="flex-1 overflow-y-auto space-y-2">
+                <div className="text-emerald-500/80">[SYSTEM] Docking sequence complete.</div>
+                {telemetry.missionProgress > 0 && <div className="text-cyan-400/80">[FLIGHT] {telemetry.missionStatus}</div>}
+                {telemetry.battery < 30 && <div className="text-amber-500/80 group flex items-center gap-1">
+                    <ShieldAlert size={10} />
+                    <span>L-BATTERY RECOVERY ENABLED</span>
+                </div>}
+                <div className="text-slate-600">[{new Date().toLocaleTimeString()}] Telemetry heartbeat OK.</div>
+                {isReplaying && (
+                   <div className="text-orange-400 mt-4 border-l border-orange-500/30 pl-2">
+                       [HISTORICAL] Log entry: 2026-04-20 14:22:15 Waypoint 1 reached.
+                   </div>
+                )}
+            </div>
+            <div className="mt-4 pt-4 border-t border-white/5 space-y-2">
+                <div className="flex justify-between">
+                    <span className="text-slate-500">Waypoints</span>
+                    <span className="text-slate-300">04 / 04</span>
+                </div>
+                <div className="flex justify-between">
+                    <span className="text-slate-500">Flight Time</span>
+                    <span className="text-slate-300">12m 42s</span>
+                </div>
+            </div>
+        </div>
       </div>
     </div>
   );
 };
 
-const CameraViewer = () => (
+const CameraViewer = ({ telemetry }: { telemetry: Telemetry }) => (
     <div className="space-y-4">
         <div className="relative aspect-video bg-[#010203] rounded-lg overflow-hidden border border-cyan-900/30 shadow-2xl group">
              {/* HUD Mockup Elements */}
@@ -272,38 +400,71 @@ const CameraViewer = () => (
                 </div>
             </div>
 
-            <div className="absolute inset-0 flex items-center justify-center text-slate-600 font-mono text-xs font-bold uppercase tracking-[0.2em] pointer-events-none">
-                [ No Encrypted Uplink Found ]
-            </div>
+            {telemetry.status === 'IDLE' && (
+                <div className="absolute inset-0 flex items-center justify-center text-slate-600 font-mono text-xs font-bold uppercase tracking-[0.2em] pointer-events-none">
+                    [ No Encrypted Uplink Found ]
+                </div>
+            )}
 
-            {/* Object Recognition Hooks */}
-            <div className="absolute top-1/4 right-1/4">
-                <div className="border-2 border-cyan-400 w-32 h-20 relative flex flex-col justify-end p-1">
-                    <span className="text-[9px] bg-cyan-400 text-black px-1 absolute -top-4 left-0 uppercase font-bold">VEHICLE [98%]</span>
-                    <div className="absolute top-0 right-0 p-1"><div className="w-1 h-1 bg-cyan-400 rounded-full animate-ping"></div></div>
-                </div>
-            </div>
-            
-            <div className="absolute bottom-1/4 left-1/3">
-                <div className="border-2 border-amber-400 w-24 h-40 relative flex flex-col justify-end p-1">
-                    <span className="text-[9px] bg-amber-400 text-black px-1 absolute -top-4 left-0 uppercase font-bold">PERSON [87%]</span>
-                </div>
-            </div>
+            {/* Smart Object Recognition Layer */}
+            <AnimatePresence>
+                {telemetry.detections?.map((det) => (
+                    <motion.div
+                        key={det.id}
+                        initial={{ opacity: 0, scale: 0.8 }}
+                        animate={{ opacity: 1, scale: 1, x: det.box[0], y: det.box[1], width: det.box[2], height: det.box[3] }}
+                        exit={{ opacity: 0 }}
+                        className={cn(
+                            "absolute border-2 transition-colors",
+                            det.label === 'VEHICLE' ? "border-cyan-400" : "border-amber-400"
+                        )}
+                    >
+                        <div className={cn(
+                            "absolute -top-5 left-0 px-1 py-0.5 text-[8px] font-bold text-black uppercase whitespace-nowrap",
+                            det.label === 'VEHICLE' ? "bg-cyan-400" : "bg-amber-400"
+                        )}>
+                            {det.label} [{(det.confidence * 100).toFixed(0)}%]
+                        </div>
+                        <div className="absolute top-0 right-0 p-1">
+                            <div className={cn(
+                                "w-1 h-1 rounded-full animate-ping",
+                                det.label === 'VEHICLE' ? "bg-cyan-400" : "bg-amber-400"
+                            )}></div>
+                        </div>
+                    </motion.div>
+                ))}
+            </AnimatePresence>
 
             <div className="absolute top-4 left-4 flex flex-col gap-1">
                 <div className="flex gap-2">
                     <div className="bg-red-600 text-white px-2 py-0.5 rounded text-[10px] font-bold animate-pulse">● LIVE REC</div>
                     <div className="bg-black/50 backdrop-blur-md text-white px-2 py-0.5 rounded text-[10px] font-mono tracking-tighter">00:15:42:04</div>
                 </div>
+                <div className="flex flex-col mt-1">
+                    <div className="flex gap-2">
+                        <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]"></div>
+                        <span className="text-[10px] text-emerald-500 font-bold uppercase tracking-tighter">Uplink 4K_60FPS</span>
+                    </div>
+                </div>
             </div>
 
-            <div className="absolute bottom-4 right-4 flex gap-2">
-                <button className="bg-black/60 hover:bg-cyan-500/20 backdrop-blur-md p-2 rounded border border-white/5 text-white transition-all">
-                    <Video size={16} />
-                </button>
-                <button className="bg-black/60 hover:bg-cyan-500/20 backdrop-blur-md p-2 rounded border border-white/5 text-white transition-all">
-                    <Settings size={16} />
-                </button>
+            <div className="absolute bottom-4 right-4 flex flex-col items-end gap-2">
+                <div className="flex gap-2">
+                    <div className="bg-black/50 backdrop-blur-md px-2 py-1 rounded border border-white/5 flex items-center gap-2">
+                        <span className="text-[9px] text-slate-500 uppercase font-mono">GIMBAL</span>
+                        <span className={cn("text-[9px] font-bold uppercase", telemetry.calibration.gimbal === 'READY' ? 'text-emerald-400' : 'text-amber-400')}>
+                            {telemetry.calibration.gimbal}
+                        </span>
+                    </div>
+                </div>
+                <div className="flex gap-2">
+                    <button className="bg-black/60 hover:bg-cyan-500/20 backdrop-blur-md p-2 rounded border border-white/5 text-white transition-all">
+                        <Video size={16} />
+                    </button>
+                    <button className="bg-black/60 hover:bg-cyan-500/20 backdrop-blur-md p-2 rounded border border-white/5 text-white transition-all">
+                        <Settings size={16} />
+                    </button>
+                </div>
             </div>
         </div>
         
@@ -314,6 +475,107 @@ const CameraViewer = () => (
         </div>
     </div>
 );
+
+const MaintenanceTab = ({ telemetry, onCommand }: { telemetry: Telemetry, onCommand: (type: string) => void }) => {
+    const isCalibrating = telemetry.calibration.progress > 0;
+
+    return (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-full">
+            <div className="bg-black/20 border border-white/5 p-6 rounded-lg">
+                <div className="flex items-center gap-2 mb-6">
+                    <Navigation className="text-cyan-400" />
+                    <h3 className="text-xs font-bold uppercase tracking-widest text-slate-200">Flight Controller Calibration</h3>
+                </div>
+                
+                <div className="space-y-4">
+                    <div className="flex items-center justify-between p-3 bg-white/5 rounded border border-white/5">
+                        <div className="flex flex-col">
+                            <span className="text-[10px] font-bold text-slate-500 uppercase">IMU Status</span>
+                            <span className={cn("text-xs font-mono font-bold", telemetry.calibration.imu === 'CALIBRATED' ? "text-emerald-400" : "text-amber-400")}>
+                                {telemetry.calibration.imu}
+                            </span>
+                        </div>
+                        <button 
+                            disabled={isCalibrating || telemetry.status !== 'IDLE'}
+                            onClick={() => onCommand('CALIBRATE_IMU')}
+                            className="bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-white text-[10px] font-bold uppercase px-3 py-1.5 rounded transition-all"
+                        >
+                            Calibrate
+                        </button>
+                    </div>
+
+                    <div className="flex items-center justify-between p-3 bg-white/5 rounded border border-white/5">
+                        <div className="flex flex-col">
+                            <span className="text-[10px] font-bold text-slate-500 uppercase">Compass Calibration</span>
+                            <span className={cn("text-xs font-mono font-bold", telemetry.calibration.compass === 'CALIBRATED' ? "text-emerald-400" : "text-amber-400")}>
+                                {telemetry.calibration.compass}
+                            </span>
+                        </div>
+                        <button 
+                            disabled={isCalibrating || telemetry.status !== 'IDLE'}
+                            onClick={() => onCommand('CALIBRATE_COMPASS')}
+                            className="bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-white text-[10px] font-bold uppercase px-3 py-1.5 rounded transition-all"
+                        >
+                            Calibrate
+                        </button>
+                    </div>
+
+                    {isCalibrating && (
+                        <div className="pt-4">
+                            <div className="flex justify-between items-center mb-1">
+                                <span className="text-[10px] text-cyan-400 font-bold uppercase animate-pulse">Calibration in Progress...</span>
+                                <span className="text-[10px] font-mono text-cyan-400">{telemetry.calibration.progress}%</span>
+                            </div>
+                            <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                                <motion.div 
+                                    animate={{ width: `${telemetry.calibration.progress}%` }}
+                                    className="bg-cyan-500 h-full shadow-[0_0_8px_cyan]"
+                                />
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            <div className="bg-black/20 border border-white/5 p-6 rounded-lg">
+                <div className="flex items-center gap-2 mb-6">
+                    <Video className="text-purple-400" />
+                    <h3 className="text-xs font-bold uppercase tracking-widest text-slate-200">Gimbal & Camera Sync</h3>
+                </div>
+
+                <div className="space-y-4">
+                    <div className="flex items-center justify-between p-3 bg-white/5 rounded border border-white/5">
+                        <div className="flex flex-col">
+                            <span className="text-[10px] font-bold text-slate-500 uppercase">Gimbal Alignment</span>
+                            <span className={cn("text-xs font-mono font-bold", telemetry.calibration.gimbal === 'READY' ? "text-emerald-400" : "text-amber-400")}>
+                                {telemetry.calibration.gimbal}
+                            </span>
+                        </div>
+                        <button 
+                            disabled={isCalibrating || telemetry.status !== 'IDLE'}
+                            onClick={() => onCommand('CALIBRATE_GIMBAL')}
+                            className="bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white text-[10px] font-bold uppercase px-3 py-1.5 rounded transition-all"
+                        >
+                            Sync Alignment
+                        </button>
+                    </div>
+
+                    <div className="mt-6 p-4 border border-cyan-500/10 bg-cyan-500/5 rounded">
+                        <div className="text-[10px] font-bold text-cyan-400 uppercase mb-2 flex items-center gap-1">
+                            <Wifi size={12} /> GPS Status Verification
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
+                            <div className="text-slate-500">Satellites: <span className="text-slate-300">{telemetry.gps.satellites}</span></div>
+                            <div className="text-slate-500">HDOP: <span className="text-slate-300">{telemetry.gps.hdop}</span></div>
+                            <div className="text-slate-500">Signal: <span className="text-emerald-400">{telemetry.gps.status}</span></div>
+                            <div className="text-slate-500">Fixed Nodes: <span className="text-slate-300">Active</span></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
 
 // --- Main App ---
 
@@ -330,6 +592,8 @@ export default function App() {
     speed: 0,
     heading: 0,
     status: 'IDLE',
+    missionProgress: 0,
+    missionStatus: 'WAITING_FOR_ORDERS',
     weather: {
         temp: 0,
         humidity: 0,
@@ -343,6 +607,17 @@ export default function App() {
         airQualityIndex: 0,
         vibration: 0,
         lastSync: new Date().toISOString()
+    },
+    gps: {
+        satellites: 0,
+        hdop: 0,
+        status: 'DISCONNECTED'
+    },
+    calibration: {
+        imu: 'UNKNOWN',
+        compass: 'UNKNOWN',
+        gimbal: 'UNKNOWN',
+        progress: 0
     }
   });
 
@@ -419,6 +694,22 @@ export default function App() {
 
   return (
     <div className="w-full h-screen bg-[#05070a] text-slate-100 font-sans flex overflow-hidden relative select-none">
+      <AnimatePresence>
+        {telemetry.battery < 20 && (
+          <motion.div 
+            initial={{ opacity: 0, y: -50 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -50 }}
+            className="fixed top-8 left-1/2 -translate-x-1/2 z-[100] bg-red-600 text-white px-8 py-3 rounded-full flex items-center gap-3 shadow-[0_0_30px_rgba(220,38,38,0.5)] border border-red-400"
+          >
+            <ShieldAlert className="animate-pulse" />
+            <div className="flex flex-col">
+                <span className="text-xs font-bold uppercase tracking-tighter">CRITICAL BATTERY ALERT: {telemetry.battery.toFixed(0)}%</span>
+                <span className="text-[10px] opacity-80 uppercase leading-none italic font-mono">Auto-recovery landing sequence initiated.</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       {/* Control Rail */}
       <nav className="w-16 flex flex-col items-center py-6 border-r border-white/5 bg-black/40 z-20">
         <div className="mb-10">
@@ -431,6 +722,7 @@ export default function App() {
             <SidebarItem icon={LayoutDashboard} label="Overview" active={activeTab === 'overview'} onClick={() => setActiveTab('overview')} />
             <SidebarItem icon={MapIcon} label="Missions" active={activeTab === 'missions'} onClick={() => setActiveTab('missions')} />
             <SidebarItem icon={Video} label="Live Feed" active={activeTab === 'feed'} onClick={() => setActiveTab('feed')} />
+            <SidebarItem icon={Navigation} label="Maintenance" active={activeTab === 'maintenance'} onClick={() => setActiveTab('maintenance')} />
             <SidebarItem icon={Activity} label="Logs" active={activeTab === 'logs'} onClick={() => setActiveTab('logs')} />
             <SidebarItem icon={ShieldAlert} label="Alerts" active={activeTab === 'alerts'} onClick={() => setActiveTab('alerts')} />
         </div>
@@ -466,6 +758,16 @@ export default function App() {
                         </span>
                     </div>
                 </div>
+                <div className="h-8 w-px bg-white/10"></div>
+                <div className="hidden lg:flex flex-col items-end">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">GPS Position</div>
+                    <div className="flex items-center gap-2">
+                        <span className={cn("text-[10px] font-mono px-1.5 py-0.5 rounded-sm", telemetry.gps.satellites > 12 ? "bg-emerald-500/10 text-emerald-400" : "bg-amber-500/10 text-amber-400")}>
+                            {telemetry.gps.satellites} SATS
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono">{telemetry.gps.status}</span>
+                    </div>
+                </div>
             </div>
             
             <div className="flex items-center space-x-8">
@@ -499,7 +801,8 @@ export default function App() {
                     >
                         {activeTab === 'overview' && <Overview telemetry={telemetry} />}
                         {activeTab === 'missions' && <MissionPlanner telemetry={telemetry} onCommand={sendCommand} />}
-                        {activeTab === 'feed' && <CameraViewer />}
+                        {activeTab === 'feed' && <CameraViewer telemetry={telemetry} />}
+                        {activeTab === 'maintenance' && <MaintenanceTab telemetry={telemetry} onCommand={sendCommand} />}
                         {activeTab === 'logs' && (
                             <div className="bg-black/20 border border-white/5 rounded-lg p-8 flex flex-col items-center justify-center text-slate-600 h-full font-mono text-xs uppercase tracking-[0.3em]">
                                 [ Connecting to Decrypted Archive... ]

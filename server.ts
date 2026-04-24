@@ -33,6 +33,19 @@ async function startServer() {
     speed: 0,
     heading: 0,
     status: "IDLE",
+    missionProgress: 0,
+    missionStatus: "WAITING_FOR_ORDERS",
+    gps: {
+      satellites: 18,
+      hdop: 0.8,
+      status: "3D_FIX"
+    },
+    calibration: {
+      imu: "CALIBRATED",
+      compass: "CALIBRATED",
+      gimbal: "READY",
+      progress: 0
+    },
     weather: {
       temp: 31,
       humidity: 82,
@@ -68,6 +81,19 @@ async function startServer() {
       droneState.battery -= 0.1;
       droneState.speed = 15 * windFactor;
       droneState.heading = (droneState.heading + (Math.random() - 0.5) * 10) % 360;
+
+      // Mission progression simulation
+      droneState.missionProgress = (droneState.missionProgress + 0.5) % 100;
+      if (droneState.missionProgress < 25) {
+        droneState.missionStatus = "NAVIGATING_TO_WAYPOINT_1";
+      } else if (droneState.missionProgress < 50) {
+        droneState.missionStatus = "SURVEILLANCE_GRID_ALPHA";
+      } else if (droneState.missionProgress < 75) {
+        droneState.missionStatus = "NAVIGATING_TO_WAYPOINT_2";
+      } else {
+        droneState.missionStatus = "RETURNING_TO_HOME_BASE";
+      }
+
       if (droneState.battery <= 0) {
         droneState.status = "EMERGENCY_LANDING";
         droneState.battery = 0;
@@ -77,7 +103,28 @@ async function startServer() {
       if (droneState.battery === 100) droneState.status = "IDLE";
     }
 
-    io.emit("telemetry", droneState);
+    // Simulated Object Detection
+    const detections = [];
+    if (droneState.status === "FLYING") {
+      if (Math.random() > 0.3) {
+        detections.push({
+          id: "v1",
+          label: "VEHICLE",
+          confidence: 0.95 + Math.random() * 0.04,
+          box: [20 + Math.random() * 50, 20 + Math.random() * 50, 100, 60]
+        });
+      }
+      if (Math.random() > 0.5) {
+        detections.push({
+          id: "p1",
+          label: "PERSON",
+          confidence: 0.88 + Math.random() * 0.1,
+          box: [40 + Math.random() * 30, 40 + Math.random() * 30, 40, 80]
+        });
+      }
+    }
+
+    io.emit("telemetry", { ...droneState, detections });
   }, 1000);
 
   io.on("connection", (socket) => {
@@ -89,19 +136,39 @@ async function startServer() {
       if (cmd.type === "TAKEOFF") {
         droneState.status = "FLYING";
         droneState.alt = 10;
+        droneState.missionProgress = 0;
+        droneState.missionStatus = "TAKEOFF_SEQUENCE";
       } else if (cmd.type === "LAND") {
         droneState.status = "LANDING";
+        droneState.missionStatus = "LANDING_INITIATED";
         const landInterval = setInterval(() => {
             droneState.alt -= 2;
             if (droneState.alt <= 0) {
                 droneState.alt = 0;
                 droneState.status = "IDLE";
+                droneState.missionStatus = "WAITING_FOR_ORDERS";
                 clearInterval(landInterval);
             }
             io.emit("telemetry", droneState);
         }, 500);
       } else if (cmd.type === "DOCK") {
         droneState.status = "CHARGING";
+        droneState.missionStatus = "DOCK_CHARGING";
+      } else if (cmd.type.startsWith("CALIBRATE_")) {
+        const component = cmd.type.split("_")[1].toLowerCase();
+        droneState.calibration[component] = "CALIBRATING";
+        droneState.calibration.progress = 0;
+        let progress = 0;
+        const interval = setInterval(() => {
+          progress += 5;
+          droneState.calibration.progress = progress;
+          if (progress >= 100) {
+            droneState.calibration[component] = "CALIBRATED";
+            droneState.calibration.progress = 0;
+            clearInterval(interval);
+          }
+          io.emit("telemetry", droneState);
+        }, 200);
       }
     });
   });
