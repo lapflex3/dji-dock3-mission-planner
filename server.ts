@@ -49,8 +49,12 @@ async function startServer() {
       type: "WIFI",
       quality: 100,
       protocol: "MAVLink 2.0",
-      status: "CONNECTED"
+      status: "CONNECTED",
+      latency: 24,
+      throughput: 1.2
     },
+    isProgramming: false,
+    programmingProgress: 0,
     missionProgress: 0,
     missionStatus: "WAITING_FOR_ORDERS",
     waypoints: [],
@@ -91,6 +95,13 @@ async function startServer() {
     // Dynamic Weather Changes
     droneState.weather.windSpeed = Math.max(2, droneState.weather.windSpeed + (Math.random() - 0.5));
     droneState.iotSensors.temp += (Math.random() - 0.5) * 0.1;
+
+    // Dynamic Connection Telemetry
+    if (droneState.connection.status === "CONNECTED") {
+      const baseLatency = droneState.connection.type === "USB" ? 5 : 20;
+      droneState.connection.latency = baseLatency + Math.floor(Math.random() * 10);
+      droneState.connection.throughput = (droneState.connection.type === "USB" ? 12.5 : 2.4) + (Math.random() - 0.5) * 0.5;
+    }
 
     if (droneState.status === "FLYING") {
       // Adjustment based on weather (high wind speed slows down or caps altitude)
@@ -207,6 +218,21 @@ async function startServer() {
           droneState.connection.quality = 85;
           io.emit("telemetry", droneState);
         }, 2000);
+      } else if (cmd.type === "PROGRAM_CONTROLLER") {
+        if (droneState.status !== "IDLE") return;
+        droneState.isProgramming = true;
+        droneState.programmingProgress = 0;
+        let progress = 0;
+        const interval = setInterval(() => {
+          progress += 4;
+          droneState.programmingProgress = progress;
+          if (progress >= 100) {
+            droneState.isProgramming = false;
+            droneState.programmingProgress = 0;
+            clearInterval(interval);
+          }
+          io.emit("telemetry", droneState);
+        }, 300);
       } else if (cmd.type === "GIMBAL_MOVE") {
         droneState.gimbal.pitch = Math.max(-90, Math.min(0, droneState.gimbal.pitch + cmd.payload.pitch));
         droneState.gimbal.yaw = (droneState.gimbal.yaw + cmd.payload.yaw) % 360;

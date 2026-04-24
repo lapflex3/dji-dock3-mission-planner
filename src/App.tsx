@@ -103,7 +103,11 @@ interface Telemetry {
     quality: number;
     protocol: string;
     status: string;
+    latency: number;
+    throughput: number;
   };
+  isProgramming: boolean;
+  programmingProgress: number;
   missionProgress: number;
   missionStatus: string;
   waypoints: Array<{ lat: number, lng: number, alt: number }>;
@@ -695,41 +699,115 @@ const CalibrationTab = ({ telemetry, onCommand }: { telemetry: Telemetry, onComm
                 )}
             </div>
 
-            <div className="bg-black/20 border border-white/5 p-6 rounded-lg flex flex-col gap-4">
+            <div className="bg-black/20 border border-white/5 p-6 rounded-lg flex flex-col gap-6">
                 <div className="flex items-center gap-2">
                     <Settings className="text-slate-400" />
-                    <h3 className="text-xs font-bold uppercase tracking-widest text-slate-200">Connection Link</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-widest text-slate-200">Connectivity Hub</h3>
                 </div>
-
-                <div className="space-y-3">
-                    <div className="flex items-center justify-between p-2 bg-white/5 rounded">
-                        <div className="flex flex-col">
-                            <span className="text-[9px] text-slate-500 uppercase">Current Method</span>
-                            <span className="text-xs font-mono text-slate-200">{telemetry.connection.type} / {telemetry.connection.protocol}</span>
+ 
+                <div className="space-y-4">
+                    {/* Active Connection Indicator */}
+                    <div className="relative p-4 bg-white/5 rounded-xl border border-white/5 overflow-hidden">
+                        <div className="absolute top-0 right-0 p-2">
+                             <div className={cn(
+                                "w-2 h-2 rounded-full", 
+                                telemetry.connection.status === 'CONNECTED' ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'
+                             )}></div>
                         </div>
-                        <div className={cn("w-2 h-2 rounded-full", telemetry.connection.status === 'CONNECTED' ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-red-500')}></div>
-                    </div>
+                        
+                        <div className="flex flex-col gap-1 mb-4">
+                            <span className="text-[10px] text-slate-500 uppercase font-bold tracking-widest">Active Uplink</span>
+                            <div className="flex items-center gap-2">
+                                {telemetry.connection.type === 'USB' ? <Signal className="text-cyan-400" size={14} /> : <Wifi className="text-emerald-400" size={14} />}
+                                <span className="text-sm font-mono font-bold text-slate-200">
+                                    {telemetry.connection.type} MODE
+                                </span>
+                            </div>
+                        </div>
 
+                        <div className="grid grid-cols-2 gap-4 border-t border-white/5 pt-4">
+                            <div>
+                                <span className="text-[8px] text-slate-500 uppercase block mb-1">Latency</span>
+                                <span className="text-xs font-mono text-cyan-400">{telemetry.connection.latency}ms</span>
+                            </div>
+                            <div>
+                                <span className="text-[8px] text-slate-500 uppercase block mb-1">Throughput</span>
+                                <span className="text-xs font-mono text-emerald-400">{telemetry.connection.throughput.toFixed(1)} Mb/s</span>
+                            </div>
+                        </div>
+                    </div>
+ 
                     <div className="grid grid-cols-2 gap-2">
                         <button 
                             onClick={() => onCommand('CONNECT_USB')}
-                            className={cn("p-2 rounded border text-[10px] font-bold uppercase transition-all", telemetry.connection.type === 'USB' ? "border-cyan-500 bg-cyan-500/10 text-cyan-400" : "border-white/5 hover:bg-white/5 text-slate-400")}
+                            className={cn(
+                                "flex flex-col items-center gap-2 p-3 rounded-lg border transition-all", 
+                                telemetry.connection.type === 'USB' 
+                                    ? "border-cyan-500 bg-cyan-500/10 text-cyan-400" 
+                                    : "border-white/5 hover:bg-white/5 text-slate-500"
+                            )}
                         >
-                            USB-C Sync
+                            <Signal size={18} />
+                            <span className="text-[10px] font-bold uppercase">USB-C Sync</span>
                         </button>
                         <button 
                             onClick={() => onCommand('CONNECT_WIFI')}
-                            className={cn("p-2 rounded border text-[10px] font-bold uppercase transition-all", telemetry.connection.type === 'WIFI' ? "border-cyan-500 bg-cyan-500/10 text-cyan-400" : "border-white/5 hover:bg-white/5 text-slate-400")}
+                            className={cn(
+                                "flex flex-col items-center gap-2 p-3 rounded-lg border transition-all", 
+                                telemetry.connection.type === 'WIFI' 
+                                    ? "border-emerald-500 bg-emerald-500/10 text-emerald-400" 
+                                    : "border-white/5 hover:bg-white/5 text-slate-500"
+                            )}
                         >
-                            WiFi Uplink
+                            <Wifi size={18} />
+                            <span className="text-[10px] font-bold uppercase">WiFi Link</span>
                         </button>
                     </div>
 
-                    <div className="p-3 border border-orange-500/10 bg-orange-500/5 rounded mt-4">
-                         <div className="text-[9px] font-bold text-orange-400 uppercase mb-2">Flight Data Recorders</div>
-                         <div className="text-[10px] text-slate-400 italic">
-                             Connect via physical USB to program custom mission parameters or offload blackbox imagery.
-                         </div>
+                    <div className="pt-4 border-t border-white/5">
+                        <div className="flex items-center justify-between mb-2">
+                            <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">FC Programming</h4>
+                            {telemetry.isProgramming && (
+                                <span className="text-[9px] text-orange-400 animate-pulse font-bold">WRITING...</span>
+                            )}
+                        </div>
+                        
+                        <div className="space-y-4">
+                            <button 
+                                disabled={telemetry.isProgramming || telemetry.status !== 'IDLE' || telemetry.connection.status !== 'CONNECTED'}
+                                onClick={() => onCommand('PROGRAM_CONTROLLER')}
+                                className={cn(
+                                    "w-full py-3 rounded-lg text-xs font-bold uppercase tracking-widest transition-all",
+                                    telemetry.isProgramming 
+                                        ? "bg-orange-500/20 text-orange-400 border border-orange-500/30" 
+                                        : "bg-slate-800 hover:bg-slate-700 text-white border border-white/10"
+                                )}
+                            >
+                                {telemetry.isProgramming ? "Transmitting Binary..." : "Flash Flight Controller"}
+                            </button>
+
+                            {telemetry.isProgramming && (
+                                <div className="space-y-1">
+                                    <div className="flex justify-between text-[8px] font-mono">
+                                        <span className="text-slate-500">PROGRAM_X8_VER_2.4.bin</span>
+                                        <span className="text-orange-400">{telemetry.programmingProgress}%</span>
+                                    </div>
+                                    <div className="w-full bg-slate-800 h-1 rounded-full overflow-hidden">
+                                        <motion.div 
+                                            animate={{ width: `${telemetry.programmingProgress}%` }}
+                                            className="bg-orange-500 h-full shadow-[0_0_8px_orange]"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="p-3 bg-amber-500/5 rounded border border-amber-500/10">
+                                <p className="text-[9px] text-amber-500/80 leading-tight">
+                                    <ShieldAlert size={10} className="inline mr-1" />
+                                    Warning: Connection method affects upload speed. USB-C is recommended for firmware deployment to avoid packet degradation.
+                                </p>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -905,8 +983,12 @@ export default function App() {
         type: 'WIFI',
         quality: 0,
         protocol: 'MAVLink 2.0',
-        status: 'DISCONNECTED'
+        status: 'DISCONNECTED',
+        latency: 0,
+        throughput: 0
     },
+    isProgramming: false,
+    programmingProgress: 0,
     missionProgress: 0,
     missionStatus: 'WAITING_FOR_ORDERS',
     waypoints: [],
