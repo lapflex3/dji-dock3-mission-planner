@@ -1,0 +1,6 @@
+{
+  "name": "AeroOps: DJI Dock 3 Command Center",
+  "description": "An autonomous drone management platform for DJI Dock 3 with real-time telemetry, AI-powered mission analysis, and mission planning.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": []
+}

@@ -1,0 +1,90 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "User account information and roles.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "pilot", "viewer"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email"]
+    },
+    "Mission": {
+      "title": "Flight Mission",
+      "description": "Detailed mission plan and waypoints.",
+      "type": "object",
+      "properties": {
+        "missionId": { "type": "string" },
+        "name": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "scheduled", "in-progress", "completed", "aborted"] },
+        "waypoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "lat": { "type": "number" },
+              "lng": { "type": "number" },
+              "alt": { "type": "number" }
+            }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["missionId", "name", "creatorId", "status"]
+    },
+    "Telemetry": {
+      "title": "Drone Telemetry",
+      "description": "Real-time state data from the drone.",
+      "type": "object",
+      "properties": {
+        "droneId": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "battery": { "type": "number" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "alt": { "type": "number" },
+        "speed": { "type": "number" },
+        "heading": { "type": "number" },
+        "status": { "type": "string" }
+      },
+      "required": ["droneId", "timestamp", "battery", "lat", "lng"]
+    },
+    "Drone": {
+      "title": "Drone Asset",
+      "description": "Information about a specific drone unit.",
+      "type": "object",
+      "properties": {
+        "droneId": { "type": "string" },
+        "name": { "type": "string" },
+        "model": { "type": "string" },
+        "status": { "type": "string", "enum": ["idle", "flying", "charging", "off-line"] },
+        "lastTelemetry": { "$ref": "Telemetry" }
+      },
+      "required": ["droneId", "name", "status"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Stores user profiles."
+    },
+    "/missions/{missionId}": {
+      "schema": "Mission",
+      "description": "Stores mission plans."
+    },
+    "/drones/{droneId}": {
+      "schema": "Drone",
+      "description": "Stores drone registry and current state."
+    },
+    "/telemetry_logs/{logId}": {
+      "schema": "Telemetry",
+      "description": "Historical telemetry logs for analytics."
+    }
+  }
+}

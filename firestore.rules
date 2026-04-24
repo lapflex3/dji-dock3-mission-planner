@@ -1,0 +1,81 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions ---
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    // --- Enterprise Grade Validation Blueprints ---
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['userId', 'email']) 
+        && data.userId is string && data.userId.size() <= 128
+        && data.email is string && data.email.size() <= 256
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 128))
+        && (!('role' in data) || data.role in ['admin', 'pilot', 'viewer']);
+    }
+
+    function isValidMission(data) {
+      return data.keys().hasAll(['missionId', 'name', 'creatorId', 'status'])
+        && data.missionId is string && data.missionId.size() <= 128
+        && data.name is string && data.name.size() <= 128
+        && data.creatorId == request.auth.uid
+        && data.status in ['draft', 'scheduled', 'in-progress', 'completed', 'aborted']
+        && (!('waypoints' in data) || (data.waypoints is list && data.waypoints.size() <= 50));
+    }
+
+    function isValidDrone(data) {
+      return data.keys().hasAll(['droneId', 'name', 'status'])
+        && data.droneId is string && data.droneId.size() <= 128
+        && data.name is string && data.name.size() <= 128
+        && data.status in ['idle', 'flying', 'charging', 'off-line'];
+    }
+
+    // --- Collection Routes ---
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false; // Users should not be listable
+      allow create: if isOwner(userId) && isValidUser(incoming());
+      allow update: if isOwner(userId) && isValidUser(incoming()) 
+                     && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role']);
+    }
+
+    match /missions/{missionId} {
+      allow get: if isSignedIn() && (isOwner(existing().creatorId));
+      allow list: if isSignedIn() && resource.data.creatorId == request.auth.uid;
+      allow create: if isVerified() && isValidId(missionId) && isValidMission(incoming());
+      allow update: if isVerified() && isOwner(existing().creatorId) && isValidMission(incoming())
+                     && (
+                       // Action: Plan
+                       (existing().status == 'draft' && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'waypoints', 'status'])) ||
+                       // Action: Execute
+                       (incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+                     );
+      allow delete: if isOwner(existing().creatorId) && existing().status == 'draft';
+    }
+
+    match /drones/{droneId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidDrone(incoming());
+      allow update: if isVerified() && isValidDrone(incoming());
+    }
+
+    match /telemetry_logs/{logId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && resource.data.droneId != null; // Enforce filtering
+      allow create: if isVerified(); // In real app, this might be restricted to drone service account
+      allow update, delete: if false; // Telemetry logs are immutable
+    }
+  }
+}
