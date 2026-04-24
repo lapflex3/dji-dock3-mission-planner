@@ -53,6 +53,12 @@ async function startServer() {
       latency: 24,
       throughput: 1.2
     },
+    geofence: {
+      enabled: false,
+      center: { lat: 1.3521, lng: 103.8198 },
+      radius: 500, // meters
+      violated: false
+    },
     isProgramming: false,
     programmingProgress: 0,
     missionProgress: 0,
@@ -103,6 +109,25 @@ async function startServer() {
       droneState.connection.throughput = (droneState.connection.type === "USB" ? 12.5 : 2.4) + (Math.random() - 0.5) * 0.5;
     }
 
+    // Geofence Violation Check
+    if (droneState.geofence.enabled) {
+      const R = 6371e3; // Earth radius in meters
+      const φ1 = droneState.lat * Math.PI/180;
+      const φ2 = droneState.geofence.center.lat * Math.PI/180;
+      const Δφ = (droneState.geofence.center.lat - droneState.lat) * Math.PI/180;
+      const Δλ = (droneState.geofence.center.lng - droneState.lng) * Math.PI/180;
+
+      const a = Math.sin(Δφ/2) * Math.sin(Δφ/2) +
+                Math.cos(φ1) * Math.cos(φ2) *
+                Math.sin(Δλ/2) * Math.sin(Δλ/2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      const distance = R * c;
+
+      droneState.geofence.violated = distance > droneState.geofence.radius;
+    } else {
+      droneState.geofence.violated = false;
+    }
+
     if (droneState.status === "FLYING") {
       // Adjustment based on weather (high wind speed slows down or caps altitude)
       const windFactor = Math.max(0.5, 1 - (droneState.weather.windSpeed / 20));
@@ -148,20 +173,24 @@ async function startServer() {
     // Simulated Object Detection
     const detections = [];
     if (droneState.status === "FLYING") {
-      if (Math.random() > 0.3) {
+      const obstacleTypes = ["TREE", "BUILDING", "OTHER_DRONE", "PERSON", "VEHICLE"];
+      
+      // Generate 2-3 random detections
+      for (let i = 0; i < 2 + Math.floor(Math.random() * 2); i++) {
+        const type = obstacleTypes[Math.floor(Math.random() * obstacleTypes.length)];
+        const distance = 5 + Math.random() * 45; // 5m to 50m
         detections.push({
-          id: "v1",
-          label: "VEHICLE",
-          confidence: 0.95 + Math.random() * 0.04,
-          box: [20 + Math.random() * 50, 20 + Math.random() * 50, 100, 60]
-        });
-      }
-      if (Math.random() > 0.5) {
-        detections.push({
-          id: "p1",
-          label: "PERSON",
-          confidence: 0.88 + Math.random() * 0.1,
-          box: [40 + Math.random() * 30, 40 + Math.random() * 30, 40, 80]
+          id: `det_${i}_${Date.now()}`,
+          label: type,
+          confidence: 0.85 + Math.random() * 0.14,
+          distance: distance,
+          // Box: [x, y, width, height] as percentage of viewport
+          box: [
+            10 + Math.random() * 60, 
+            10 + Math.random() * 60, 
+            15 + Math.random() * 20, 
+            15 + Math.random() * 30
+          ]
         });
       }
     }
@@ -233,6 +262,12 @@ async function startServer() {
           }
           io.emit("telemetry", droneState);
         }, 300);
+      } else if (cmd.type === "SET_GEOFENCE") {
+        droneState.geofence = { ...droneState.geofence, ...cmd.payload, violated: false };
+        io.emit("telemetry", droneState);
+      } else if (cmd.type === "TOGGLE_GEOFENCE") {
+        droneState.geofence.enabled = !droneState.geofence.enabled;
+        io.emit("telemetry", droneState);
       } else if (cmd.type === "GIMBAL_MOVE") {
         droneState.gimbal.pitch = Math.max(-90, Math.min(0, droneState.gimbal.pitch + cmd.payload.pitch));
         droneState.gimbal.yaw = (droneState.gimbal.yaw + cmd.payload.yaw) % 360;

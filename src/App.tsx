@@ -42,7 +42,7 @@ import {
   AreaChart,
   Area
 } from 'recharts';
-import { MapContainer, TileLayer, Marker, Polyline, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Polyline, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { auth, loginWithGoogle, logout } from './lib/firebase';
@@ -75,7 +75,8 @@ interface Detection {
   id: string;
   label: string;
   confidence: number;
-  box: [number, number, number, number]; // [x, y, w, h] in % or pixels
+  distance: number;
+  box: [number, number, number, number]; // [x, y, w, h] in %
 }
 
 interface Telemetry {
@@ -105,6 +106,12 @@ interface Telemetry {
     status: string;
     latency: number;
     throughput: number;
+  };
+  geofence: {
+    enabled: boolean;
+    center: { lat: number, lng: number };
+    radius: number;
+    violated: boolean;
   };
   isProgramming: boolean;
   programmingProgress: number;
@@ -286,8 +293,15 @@ const MissionPlanner = ({ telemetry, onCommand }: { telemetry: Telemetry, onComm
   const currentPoint = history[playbackState.currentIndex];
   const pathCoordinates = history.map(p => [p.lat, p.lng] as [number, number]);
 
-  // Waypoint logic
-  const addWaypoint = (e: any) => {
+  // Geofence interaction
+  const [isDefiningGeofence, setIsDefiningGeofence] = useState(false);
+  const handleMapClick = (e: any) => {
+    if (isDefiningGeofence) {
+        onCommand('SET_GEOFENCE', { center: e.latlng, enabled: true });
+        setIsDefiningGeofence(false);
+        return;
+    }
+    
     if (playbackState.isPlaying) return;
     const { lat, lng } = e.latlng;
     onCommand('ADD_WAYPOINT', { lat, lng, alt: telemetry.alt });
@@ -435,7 +449,7 @@ const MissionPlanner = ({ telemetry, onCommand }: { telemetry: Telemetry, onComm
               center={[telemetry.lat, telemetry.lng]} 
               zoom={15} 
               style={{ height: '100%', width: '100%' }}
-              onClick={addWaypoint}
+              onClick={handleMapClick}
             >
             <TileLayer
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -450,6 +464,17 @@ const MissionPlanner = ({ telemetry, onCommand }: { telemetry: Telemetry, onComm
             ) : (
                 <>
                     <Marker position={[telemetry.lat, telemetry.lng]} />
+                    {telemetry.geofence.enabled && (
+                        <Circle 
+                            center={[telemetry.geofence.center.lat, telemetry.geofence.center.lng]} 
+                            radius={telemetry.geofence.radius}
+                            pathOptions={{ 
+                                color: telemetry.geofence.violated ? '#ef4444' : '#10b981',
+                                fillColor: telemetry.geofence.violated ? '#ef4444' : '#10b981',
+                                fillOpacity: 0.1
+                            }}
+                        />
+                    )}
                     {telemetry.waypoints.map((wp, idx) => (
                         <React.Fragment key={idx}>
                              <Marker position={[wp.lat, wp.lng]} icon={L.divIcon({
@@ -468,6 +493,53 @@ const MissionPlanner = ({ telemetry, onCommand }: { telemetry: Telemetry, onComm
         </div>
 
         <div className="bg-black/20 border border-white/5 rounded-lg p-4 font-mono text-[10px] flex flex-col">
+            <h3 className="text-slate-500 font-bold uppercase tracking-widest mb-4 pb-2 border-b border-white/5">Digital Containment</h3>
+            
+            <div className="space-y-4 mb-6">
+                <div className="flex items-center justify-between">
+                    <div className="flex flex-col">
+                        <span className="text-[10px] text-slate-200 font-bold uppercase">Geofence Shield</span>
+                        <span className="text-[8px] text-slate-500">RADIUS: {telemetry.geofence.radius}M</span>
+                    </div>
+                    <button 
+                        onClick={() => onCommand('TOGGLE_GEOFENCE')}
+                        className={cn(
+                            "px-3 py-1 rounded text-[8px] font-bold uppercase transition-all",
+                            telemetry.geofence.enabled ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" : "bg-slate-800 text-slate-400 border border-white/5"
+                        )}
+                    >
+                        {telemetry.geofence.enabled ? "ENABLED" : "DISABLED"}
+                    </button>
+                </div>
+
+                <button 
+                    onClick={() => setIsDefiningGeofence(true)}
+                    disabled={isDefiningGeofence}
+                    className={cn(
+                        "w-full py-2 rounded border text-[9px] font-bold uppercase tracking-wider transition-all",
+                        isDefiningGeofence 
+                            ? "bg-cyan-500/20 border-cyan-500 text-cyan-400 animate-pulse" 
+                            : "bg-white/5 border-white/10 text-slate-300 hover:bg-white/10"
+                    )}
+                >
+                    {isDefiningGeofence ? "Click Map to Set Center" : "Redefine Perimeter"}
+                </button>
+
+                {telemetry.geofence.violated && (
+                    <motion.div 
+                        initial={{ opacity: 0, scale: 0.95 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg flex items-center gap-3"
+                    >
+                        <ShieldAlert className="text-red-500 animate-bounce" size={16} />
+                        <div>
+                            <p className="text-[10px] font-bold text-red-500 uppercase">Perimeter Breach!</p>
+                            <p className="text-[8px] text-red-400">Drone outside containment zone.</p>
+                        </div>
+                    </motion.div>
+                )}
+            </div>
+
             <h3 className="text-slate-500 font-bold uppercase tracking-widest mb-4 pb-2 border-b border-white/5">Event Log</h3>
             <div className="flex-1 overflow-y-auto space-y-2">
                 <div className="text-emerald-500/80">[SYSTEM] Connection secure.</div>
@@ -521,31 +593,62 @@ const CameraViewer = ({ telemetry }: { telemetry: Telemetry }) => (
 
             {/* Smart Object Recognition Layer */}
             <AnimatePresence>
-                {telemetry.detections?.map((det) => (
-                    <motion.div
-                        key={det.id}
-                        initial={{ opacity: 0, scale: 0.8 }}
-                        animate={{ opacity: 1, scale: 1, x: det.box[0], y: det.box[1], width: det.box[2], height: det.box[3] }}
-                        exit={{ opacity: 0 }}
-                        className={cn(
-                            "absolute border-2 transition-colors",
-                            det.label === 'VEHICLE' ? "border-cyan-400" : "border-amber-400"
-                        )}
-                    >
-                        <div className={cn(
-                            "absolute -top-5 left-0 px-1 py-0.5 text-[8px] font-bold text-black uppercase whitespace-nowrap",
-                            det.label === 'VEHICLE' ? "bg-cyan-400" : "bg-amber-400"
-                        )}>
-                            {det.label} [{(det.confidence * 100).toFixed(0)}%]
-                        </div>
-                        <div className="absolute top-0 right-0 p-1">
+                {telemetry.detections?.map((det) => {
+                    // Color coding based on proximity/threat
+                    let colorClass = "border-cyan-400";
+                    let bgClass = "bg-cyan-400";
+                    let textClass = "text-cyan-400";
+                    
+                    if (det.distance < 15) {
+                        colorClass = "border-red-500 shadow-[0_0_15px_rgba(239,68,68,0.4)]";
+                        bgClass = "bg-red-500";
+                        textClass = "text-red-500";
+                    } else if (det.distance < 30) {
+                        colorClass = "border-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.3)]";
+                        bgClass = "bg-amber-400";
+                        textClass = "text-amber-400";
+                    }
+
+                    return (
+                        <motion.div
+                            key={det.id}
+                            initial={{ opacity: 0, scale: 0.8 }}
+                            animate={{ 
+                                opacity: 1, 
+                                scale: 1, 
+                                left: `${det.box[0]}%`, 
+                                top: `${det.box[1]}%`, 
+                                width: `${det.box[2]}%`, 
+                                height: `${det.box[3]}%` 
+                            }}
+                            exit={{ opacity: 0 }}
+                            className={cn("absolute border-2 transition-all duration-300", colorClass)}
+                        >
                             <div className={cn(
-                                "w-1 h-1 rounded-full animate-ping",
-                                det.label === 'VEHICLE' ? "bg-cyan-400" : "bg-amber-400"
-                            )}></div>
-                        </div>
-                    </motion.div>
-                ))}
+                                "absolute -top-5 left-0 px-1 py-0.5 text-[8px] font-bold text-black uppercase whitespace-nowrap flex items-center gap-1",
+                                bgClass
+                            )}>
+                                <span>{det.label}</span>
+                                <span>|</span>
+                                <span>{det.distance.toFixed(1)}m</span>
+                            </div>
+                            
+                            <div className="absolute top-0 right-0 p-1">
+                                <div className={cn("w-1 h-1 rounded-full animate-ping", bgClass)}></div>
+                            </div>
+
+                            {/* Corner Accents */}
+                            <div className={cn("absolute -top-1 -left-1 w-2 h-2 border-t-2 border-l-2", colorClass.split(' ')[0])}></div>
+                            <div className={cn("absolute -top-1 -right-1 w-2 h-2 border-t-2 border-r-2", colorClass.split(' ')[0])}></div>
+                            <div className={cn("absolute -bottom-1 -left-1 w-2 h-2 border-b-2 border-l-2", colorClass.split(' ')[0])}></div>
+                            <div className={cn("absolute -bottom-1 -right-1 w-2 h-2 border-b-2 border-r-2", colorClass.split(' ')[0])}></div>
+                            
+                            <div className={cn("absolute inset-0 flex items-center justify-center opacity-20 text-[6px] font-mono", textClass)}>
+                                {(det.confidence * 100).toFixed(0)}% MATCH
+                            </div>
+                        </motion.div>
+                    );
+                })}
             </AnimatePresence>
 
             <div className="absolute top-4 left-4 flex flex-col gap-1">
@@ -987,6 +1090,12 @@ export default function App() {
         latency: 0,
         throughput: 0
     },
+    geofence: {
+        enabled: false,
+        center: { lat: 1.3521, lng: 103.8198 },
+        radius: 500,
+        violated: false
+    },
     isProgramming: false,
     programmingProgress: 0,
     missionProgress: 0,
@@ -1171,6 +1280,16 @@ export default function App() {
                             {telemetry.gps.satellites} SATS
                         </span>
                         <span className="text-[10px] text-slate-400 font-mono">{telemetry.gps.status}</span>
+                    </div>
+                </div>
+                <div className="h-8 w-px bg-white/10"></div>
+                <div className="hidden lg:flex flex-col items-center">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Digital Shield</div>
+                    <div className={cn(
+                        "text-[10px] font-mono font-bold px-2 py-0.5 rounded",
+                        !telemetry.geofence.enabled ? "text-slate-600" : (telemetry.geofence.violated ? "bg-red-500 text-white animate-pulse" : "text-emerald-500")
+                    )}>
+                        {!telemetry.geofence.enabled ? "OFFLINE" : (telemetry.geofence.violated ? "BREACHED" : "CONTAINED")}
                     </div>
                 </div>
             </div>
