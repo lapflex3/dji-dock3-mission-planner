@@ -33,17 +33,38 @@ async function startServer() {
     speed: 0,
     heading: 0,
     status: "IDLE",
+    gimbal: {
+      pitch: 0,
+      yaw: 0
+    },
+    remoteControl: {
+      connected: true,
+      signalStrength: 95,
+      sticks: {
+        lx: 0, ly: 0,
+        rx: 0, ry: 0
+      }
+    },
+    connection: {
+      type: "WIFI",
+      quality: 100,
+      protocol: "MAVLink 2.0",
+      status: "CONNECTED"
+    },
     missionProgress: 0,
     missionStatus: "WAITING_FOR_ORDERS",
+    waypoints: [],
     gps: {
       satellites: 18,
       hdop: 0.8,
       status: "3D_FIX"
     },
+    missionHistory: [],
     calibration: {
       imu: "CALIBRATED",
       compass: "CALIBRATED",
       gimbal: "READY",
+      gps: "CALIBRATED",
       progress: 0
     },
     weather: {
@@ -81,6 +102,16 @@ async function startServer() {
       droneState.battery -= 0.1;
       droneState.speed = 15 * windFactor;
       droneState.heading = (droneState.heading + (Math.random() - 0.5) * 10) % 360;
+
+      // Record History
+      droneState.missionHistory.push({
+        lat: droneState.lat,
+        lng: droneState.lng,
+        alt: droneState.alt,
+        speed: droneState.speed,
+        timestamp: Date.now()
+      });
+      if (droneState.missionHistory.length > 500) droneState.missionHistory.shift();
 
       // Mission progression simulation
       droneState.missionProgress = (droneState.missionProgress + 0.5) % 100;
@@ -154,6 +185,42 @@ async function startServer() {
       } else if (cmd.type === "DOCK") {
         droneState.status = "CHARGING";
         droneState.missionStatus = "DOCK_CHARGING";
+      } else if (cmd.type === "ADD_WAYPOINT") {
+        droneState.waypoints.push(cmd.payload);
+        io.emit("telemetry", droneState);
+      } else if (cmd.type === "CLEAR_WAYPOINTS") {
+        droneState.waypoints = [];
+        io.emit("telemetry", droneState);
+      } else if (cmd.type === "CONNECT_USB") {
+        droneState.connection.type = "USB";
+        droneState.connection.status = "CONNECTING";
+        setTimeout(() => {
+          droneState.connection.status = "CONNECTED";
+          droneState.connection.quality = 100;
+          io.emit("telemetry", droneState);
+        }, 1500);
+      } else if (cmd.type === "CONNECT_WIFI") {
+        droneState.connection.type = "WIFI";
+        droneState.connection.status = "CONNECTING";
+        setTimeout(() => {
+          droneState.connection.status = "CONNECTED";
+          droneState.connection.quality = 85;
+          io.emit("telemetry", droneState);
+        }, 2000);
+      } else if (cmd.type === "GIMBAL_MOVE") {
+        droneState.gimbal.pitch = Math.max(-90, Math.min(0, droneState.gimbal.pitch + cmd.payload.pitch));
+        droneState.gimbal.yaw = (droneState.gimbal.yaw + cmd.payload.yaw) % 360;
+        io.emit("telemetry", droneState);
+      } else if (cmd.type === "RC_STICK_MOVE") {
+        droneState.remoteControl.sticks = { ...droneState.remoteControl.sticks, ...cmd.payload };
+        // Simple physics simulation for RC sticks
+        if (droneState.status === "FLYING") {
+           droneState.lat += droneState.remoteControl.sticks.ry * 0.0001;
+           droneState.lng += droneState.remoteControl.sticks.rx * 0.0001;
+           droneState.alt += droneState.remoteControl.sticks.ly * 5;
+           droneState.heading = (droneState.heading + droneState.remoteControl.sticks.lx * 10) % 360;
+        }
+        io.emit("telemetry", droneState);
       } else if (cmd.type.startsWith("CALIBRATE_")) {
         const component = cmd.type.split("_")[1].toLowerCase();
         droneState.calibration[component] = "CALIBRATING";
